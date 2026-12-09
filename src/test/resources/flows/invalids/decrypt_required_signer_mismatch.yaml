@@ -10,6 +10,7 @@ tasks:
 
   - id: encrypt
     type: io.kestra.plugin.crypto.openpgp.Encrypt
+    allowLegacyKeys: true
     from: "{{ outputs.write_message.uri }}"
     key: |
       -----BEGIN PGP PUBLIC KEY BLOCK-----

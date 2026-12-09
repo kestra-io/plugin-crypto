@@ -41,7 +41,8 @@ import lombok.experimental.SuperBuilder;
     description = """
         Streams a Kestra-stored file through ASCII-armored PGP encryption (AES-256 with integrity) and returns the storage URI.
         Optionally signs the payload when a private key and passphrase are provided; only the first key ring in `key` is used,
-        and its valid encryption subkey is preferred over the primary key.
+        and its valid encryption subkey is preferred over the primary key. Keys smaller than 2048 bits or SHA-1-certified
+        keys are rejected by default; set `allowLegacyKeys` to `true` to enable legacy key compatibility.
         """
 )
 @Plugin(
@@ -96,12 +97,6 @@ import lombok.experimental.SuperBuilder;
     }
 )
 public class Encrypt extends AbstractPgp implements RunnableTask<Encrypt.Output> {
-    private static final OpenPGPPolicy KEY_POLICY = new OpenPGPDefaultPolicy()
-        .acceptPublicKeyAlgorithmWithMinimalStrength(PublicKeyAlgorithmTags.RSA_GENERAL, 1024)
-        .acceptPublicKeyAlgorithmWithMinimalStrength(PublicKeyAlgorithmTags.ELGAMAL_ENCRYPT, 1024)
-        .acceptPublicKeyAlgorithmWithMinimalStrength(PublicKeyAlgorithmTags.DSA, 1024)
-        .acceptCertificationSignatureHashAlgorithm(HashAlgorithmTags.SHA1);
-
     @Schema(
         title = "Source file to encrypt",
         description = "Kestra internal storage URI or templated path to the cleartext file."
@@ -118,6 +113,13 @@ public class Encrypt extends AbstractPgp implements RunnableTask<Encrypt.Output>
     )
     @PluginProperty(group = "connection")
     private Property<String> key;
+
+    @Schema(
+        title = "Allow legacy keys",
+        description = "Accept RSA, ElGamal, and DSA keys down to 1024 bits and SHA-1 certification signatures. Defaults to false."
+    )
+    @PluginProperty(group = "advanced")
+    private Property<Boolean> allowLegacyKeys;
 
     @Schema(
         title = "Recipient identifiers",
@@ -170,13 +172,17 @@ public class Encrypt extends AbstractPgp implements RunnableTask<Encrypt.Output>
         File outFile = runContext.workingDir().createTempFile().toFile();
 
         var rKey = runContext.render(this.key).as(String.class).orElseThrow();
+        var allowLegacyKeys = runContext.render(this.allowLegacyKeys == null ? Property.ofValue(false) : this.allowLegacyKeys)
+            .as(Boolean.class)
+            .orElse(false);
+        var keyPolicy = keyPolicy(allowLegacyKeys);
 
         PGPPublicKeyRingCollection pubKeyRings;
         try (var pubKeyIn = PGPUtil.getDecoderStream(new ByteArrayInputStream(rKey.getBytes(StandardCharsets.UTF_8)))) {
             pubKeyRings = new PGPPublicKeyRingCollection(pubKeyIn, new JcaKeyFingerprintCalculator());
         }
 
-        var encryptionKey = encryptionKey(pubKeyRings.getKeyRings().next());
+        var encryptionKey = encryptionKey(pubKeyRings.getKeyRings().next(), keyPolicy);
 
         PGPSignatureGenerator signatureGenerator = null;
         if (this.signPrivateKey != null) {
@@ -259,7 +265,8 @@ public class Encrypt extends AbstractPgp implements RunnableTask<Encrypt.Output>
         var matches = new ArrayList<PGPSecretKeyRing>();
         var availableUserIds = new ArrayList<String>();
 
-        for (var ring : secretKeyRings) {
+        for (Iterator<PGPSecretKeyRing> keyRings = secretKeyRings.getKeyRings(); keyRings.hasNext();) {
+            PGPSecretKeyRing ring = keyRings.next();
             var ringUserIds = new ArrayList<String>();
             ring.getPublicKey().getUserIDs().forEachRemaining(ringUserIds::add);
             availableUserIds.addAll(ringUserIds);
@@ -285,10 +292,32 @@ public class Encrypt extends AbstractPgp implements RunnableTask<Encrypt.Output>
         return matches.getFirst();
     }
 
-    private static PGPPublicKey encryptionKey(PGPPublicKeyRing keyRing) throws PGPException {
+    private static OpenPGPPolicy keyPolicy(boolean allowLegacyKeys) {
+        var minimumStrength = allowLegacyKeys ? 1024 : 2048;
+        var policy = new OpenPGPDefaultPolicy() {
+            @Override
+            public boolean isAcceptableCertificationSignatureHashAlgorithm(int hashAlgorithmId, Date signatureCreationTime) {
+                return (allowLegacyKeys || hashAlgorithmId != HashAlgorithmTags.SHA1)
+                    && super.isAcceptableCertificationSignatureHashAlgorithm(hashAlgorithmId, signatureCreationTime);
+            }
+        }
+            .acceptPublicKeyAlgorithmWithMinimalStrength(PublicKeyAlgorithmTags.RSA_GENERAL, minimumStrength)
+            .acceptPublicKeyAlgorithmWithMinimalStrength(PublicKeyAlgorithmTags.RSA_ENCRYPT, minimumStrength)
+            .acceptPublicKeyAlgorithmWithMinimalStrength(PublicKeyAlgorithmTags.RSA_SIGN, minimumStrength)
+            .acceptPublicKeyAlgorithmWithMinimalStrength(PublicKeyAlgorithmTags.ELGAMAL_ENCRYPT, minimumStrength)
+            .acceptPublicKeyAlgorithmWithMinimalStrength(PublicKeyAlgorithmTags.DSA, minimumStrength);
+
+        if (allowLegacyKeys) {
+            policy.acceptCertificationSignatureHashAlgorithm(HashAlgorithmTags.SHA1);
+        }
+
+        return policy;
+    }
+
+    private static PGPPublicKey encryptionKey(PGPPublicKeyRing keyRing, OpenPGPPolicy keyPolicy) throws PGPException {
         var now = new Date();
-        var encryptionKeys = new OpenPGPCertificate(keyRing, new JcaOpenPGPImplementation(), KEY_POLICY).getValidKeys(now).stream()
-            .filter(key -> key.getPGPPublicKey().isEncryptionKey() && KEY_POLICY.isAcceptableEncryptionKey(key.getPGPPublicKey()) && allowsEncryption(key, now))
+        var encryptionKeys = new OpenPGPCertificate(keyRing, new JcaOpenPGPImplementation(), keyPolicy).getValidKeys(now).stream()
+            .filter(key -> key.getPGPPublicKey().isEncryptionKey() && keyPolicy.isAcceptableEncryptionKey(key.getPGPPublicKey()) && allowsEncryption(key, now))
             .toList();
 
         return encryptionKeys.stream()

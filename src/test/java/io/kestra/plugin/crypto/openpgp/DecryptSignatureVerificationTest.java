@@ -300,6 +300,7 @@ class DecryptSignatureVerificationTest {
         var encrypt = Encrypt.builder()
             .from(Property.ofValue(fileStorage.toString()))
             .key(Property.ofValue(contactPublic))
+            .allowLegacyKeys(Property.ofValue(true))
             .recipients(Property.ofValue(Collections.singletonList("contact@kestra.io")))
             .build();
         var encryptOutput = encrypt.run(runContext);
@@ -329,6 +330,7 @@ class DecryptSignatureVerificationTest {
         var encrypt = Encrypt.builder()
             .from(Property.ofValue(fileStorage.toString()))
             .key(Property.ofValue(contactPublic))
+            .allowLegacyKeys(Property.ofValue(true))
             .signPublicKey(Property.ofValue(helloPublic))
             .signPrivateKey(Property.ofValue(helloPrivate))
             .signPassphrase(Property.ofValue("abc456"))
@@ -392,6 +394,7 @@ class DecryptSignatureVerificationTest {
         var encrypt = Encrypt.builder()
             .from(Property.ofValue(fileStorage.toString()))
             .key(Property.ofValue(contactPublic))
+            .allowLegacyKeys(Property.ofValue(true))
             .signPublicKey(Property.ofValue(helloPublic))
             .signPrivateKey(Property.ofValue(helloPrivate))
             .signPassphrase(Property.ofValue("abc456"))
@@ -428,6 +431,7 @@ class DecryptSignatureVerificationTest {
         var encrypt = Encrypt.builder()
             .from(Property.ofValue(fileStorage.toString()))
             .key(Property.ofValue(contactPublic))
+            .allowLegacyKeys(Property.ofValue(true))
             .signPublicKey(Property.ofValue(helloPublic))
             .signPrivateKey(Property.ofValue(helloPrivate))
             .signPassphrase(Property.ofValue("abc456"))

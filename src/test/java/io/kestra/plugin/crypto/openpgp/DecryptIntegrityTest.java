@@ -194,6 +194,7 @@ class DecryptIntegrityTest {
         var encrypt = Encrypt.builder()
             .from(Property.ofValue(storeFile(plaintext).toString()))
             .key(Property.ofValue(readResource("pgp/contact-key.pub")))
+            .allowLegacyKeys(Property.ofValue(true))
             .recipients(Property.ofValue(Collections.singletonList("contact@kestra.io")))
             .build();
         var encryptOutput = encrypt.run(runContextFactory.of());
@@ -213,6 +214,7 @@ class DecryptIntegrityTest {
         var encrypt = Encrypt.builder()
             .from(Property.ofValue(storeFile(plaintext).toString()))
             .key(Property.ofValue(readResource("pgp/contact-key.pub")))
+            .allowLegacyKeys(Property.ofValue(true))
             .signPublicKey(Property.ofValue(readResource("pgp/hello-key.pub")))
             .signPrivateKey(Property.ofValue(readResource("pgp/hello-key.sec")))
             .signPassphrase(Property.ofValue("abc456"))
