@@ -6,6 +6,7 @@ import java.io.InputStream;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPairGenerator;
+import java.time.Instant;
 import java.util.Collections;
 import java.util.Date;
 import java.util.Objects;
@@ -237,18 +238,21 @@ class EncryptKeySelectionTest {
     }
 
     private static PGPPublicKeyRing sha1CertifiedKeyRing() throws Exception {
-        var primary = rsaKeyPair(new Date());
+        var created = Date.from(Instant.parse("2022-01-01T00:00:00Z"));
+        var primary = rsaKeyPair(created);
+        var hashedSubpackets = new PGPSignatureSubpacketGenerator();
+        hashedSubpackets.setSignatureCreationTime(false, created);
         var keyRingGenerator = new PGPKeyRingGenerator(
             PGPSignature.POSITIVE_CERTIFICATION,
             primary,
             "sha1@kestra.io",
             new JcaPGPDigestCalculatorProviderBuilder().build().get(HashAlgorithmTags.SHA1),
-            null,
+            hashedSubpackets.generate(),
             null,
             new JcaPGPContentSignerBuilder(PublicKeyAlgorithmTags.RSA_GENERAL, HashAlgorithmTags.SHA1),
             null
         );
-        keyRingGenerator.addSubKey(rsaKeyPair(new Date()), null, null);
+        keyRingGenerator.addSubKey(rsaKeyPair(created), null, null);
         return keyRingGenerator.generatePublicKeyRing();
     }
 
