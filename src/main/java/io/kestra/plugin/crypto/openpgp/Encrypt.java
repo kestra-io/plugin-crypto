@@ -188,7 +188,7 @@ public class Encrypt extends AbstractPgp implements RunnableTask<Encrypt.Output>
             pubKeyRings = new PGPPublicKeyRingCollection(pubKeyIn, new JcaKeyFingerprintCalculator());
         }
 
-        var encryptionKey = encryptionKey(pubKeyRings.getKeyRings().next(), keyPolicy);
+        var encryptionKey = encryptionKey(pubKeyRings.getKeyRings().next(), keyPolicy, rAllowLegacyKeys);
 
         PGPSignatureGenerator signatureGenerator = null;
         if (this.signPrivateKey != null) {
@@ -271,7 +271,7 @@ public class Encrypt extends AbstractPgp implements RunnableTask<Encrypt.Output>
         var matches = new ArrayList<PGPSecretKeyRing>();
         var availableUserIds = new ArrayList<String>();
 
-        for (PGPSecretKeyRing ring : secretKeyRings) {
+        for (var ring : secretKeyRings) {
             var ringUserIds = new ArrayList<String>();
             ring.getPublicKey().getUserIDs().forEachRemaining(ringUserIds::add);
             availableUserIds.addAll(ringUserIds);
@@ -302,22 +302,21 @@ public class Encrypt extends AbstractPgp implements RunnableTask<Encrypt.Output>
         var policy = new OpenPGPDefaultPolicy() {
             @Override
             public boolean isAcceptableCertificationSignatureHashAlgorithm(int hashAlgorithmId, Date signatureCreationTime) {
-                return (allowLegacyKeys || hashAlgorithmId != HashAlgorithmTags.SHA1)
-                    && super.isAcceptableCertificationSignatureHashAlgorithm(hashAlgorithmId, signatureCreationTime);
+                if (hashAlgorithmId == HashAlgorithmTags.SHA1) {
+                    return allowLegacyKeys;
+                }
+
+                return super.isAcceptableCertificationSignatureHashAlgorithm(hashAlgorithmId, signatureCreationTime);
             }
         }
             .acceptPublicKeyAlgorithmWithMinimalStrength(PublicKeyAlgorithmTags.RSA_GENERAL, minimumStrength)
             .acceptPublicKeyAlgorithmWithMinimalStrength(PublicKeyAlgorithmTags.ELGAMAL_ENCRYPT, minimumStrength)
             .acceptPublicKeyAlgorithmWithMinimalStrength(PublicKeyAlgorithmTags.DSA, minimumStrength);
 
-        if (allowLegacyKeys) {
-            policy.acceptCertificationSignatureHashAlgorithm(HashAlgorithmTags.SHA1);
-        }
-
         return policy;
     }
 
-    private static PGPPublicKey encryptionKey(PGPPublicKeyRing keyRing, OpenPGPPolicy keyPolicy) throws PGPException {
+    private static PGPPublicKey encryptionKey(PGPPublicKeyRing keyRing, OpenPGPPolicy keyPolicy, boolean allowLegacyKeys) throws PGPException {
         var now = new Date();
         var encryptionKeys = new OpenPGPCertificate(keyRing, new JcaOpenPGPImplementation(), keyPolicy).getValidKeys(now).stream()
             .filter(key -> key.getPGPPublicKey().isEncryptionKey() && keyPolicy.isAcceptableEncryptionKey(key.getPGPPublicKey()) && allowsEncryption(key, now))
@@ -328,13 +327,15 @@ public class Encrypt extends AbstractPgp implements RunnableTask<Encrypt.Output>
             .findFirst()
             .or(() -> encryptionKeys.stream().findFirst())
             .map(OpenPGPCertificate.OpenPGPComponentKey::getPGPPublicKey)
-            .orElseThrow(
-                () -> new PGPException(
-                    "No usable encryption key found in the first key ring of `key`: it may be expired or revoked, have no encryption key, "
-                        + "or fail the minimum key-strength policy. SHA-1 certification signatures are rejected by default. "
-                        + "Set `allowLegacyKeys: true` to enable supported legacy keys. Check it with `gpg --show-keys`, then renew or replace it if needed."
-                )
-            );
+            .orElseThrow(() -> {
+                var message = "No usable encryption key found in the first key ring of `key`: it may be expired or revoked, lack encryption flags, "
+                    + "or fail the minimum key-strength or certification-signature policy.";
+                if (!allowLegacyKeys) {
+                    message += " The default policy rejects RSA_GENERAL, ElGamal, and DSA keys below 2048 bits and SHA-1 certification signatures; "
+                        + "set `allowLegacyKeys: true` to enable supported legacy keys.";
+                }
+                return new PGPException(message + " Check it with `gpg --show-keys`, then renew or replace it if needed.");
+            });
     }
 
     private static boolean allowsEncryption(OpenPGPCertificate.OpenPGPComponentKey key, Date now) {

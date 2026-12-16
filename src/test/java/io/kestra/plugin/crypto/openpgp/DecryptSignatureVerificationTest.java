@@ -290,8 +290,8 @@ class DecryptSignatureVerificationTest {
     void unsignedMessageRejectedWhenSignatureRequired() throws Exception {
         var runContext = runContextFactory.of();
 
-        var contactPublic = readResource("pgp/contact-key.pub");
-        var contactPrivate = readResource("pgp/contact-key.sec");
+        var recipientPublic = readResource("pgp/ed25519-key.pub");
+        var recipientPrivate = readResource("pgp/ed25519-key.sec");
         var helloPublic = readResource("pgp/hello-key.pub");
 
         var file = new File(Objects.requireNonNull(getClass().getClassLoader().getResource("application.yml")).toURI());
@@ -299,15 +299,14 @@ class DecryptSignatureVerificationTest {
 
         var encrypt = Encrypt.builder()
             .from(Property.ofValue(fileStorage.toString()))
-            .key(Property.ofValue(contactPublic))
-            .allowLegacyKeys(Property.ofValue(true))
-            .recipients(Property.ofValue(Collections.singletonList("contact@kestra.io")))
+            .key(Property.ofValue(recipientPublic))
+            .recipients(Property.ofValue(Collections.singletonList("ed25519@kestra.io")))
             .build();
         var encryptOutput = encrypt.run(runContext);
 
         var decrypt = Decrypt.builder()
             .from(Property.ofValue(encryptOutput.getUri().toString()))
-            .privateKey(Property.ofValue(contactPrivate))
+            .privateKey(Property.ofValue(recipientPrivate))
             .privateKeyPassphrase(Property.ofValue("abc456"))
             .signUsersKey(Property.ofValue(Collections.singletonList(helloPublic)))
             .build();
@@ -319,8 +318,8 @@ class DecryptSignatureVerificationTest {
     void wrongSignerRejected() throws Exception {
         var runContext = runContextFactory.of();
 
-        var contactPublic = readResource("pgp/contact-key.pub");
-        var contactPrivate = readResource("pgp/contact-key.sec");
+        var recipientPublic = readResource("pgp/ed25519-key.pub");
+        var recipientPrivate = readResource("pgp/ed25519-key.sec");
         var helloPrivate = readResource("pgp/hello-key.sec");
         var helloPublic = readResource("pgp/hello-key.pub");
 
@@ -329,22 +328,21 @@ class DecryptSignatureVerificationTest {
 
         var encrypt = Encrypt.builder()
             .from(Property.ofValue(fileStorage.toString()))
-            .key(Property.ofValue(contactPublic))
-            .allowLegacyKeys(Property.ofValue(true))
+            .key(Property.ofValue(recipientPublic))
             .signPublicKey(Property.ofValue(helloPublic))
             .signPrivateKey(Property.ofValue(helloPrivate))
             .signPassphrase(Property.ofValue("abc456"))
             .signUser(Property.ofValue("hello@kestra.io"))
-            .recipients(Property.ofValue(Collections.singletonList("contact@kestra.io")))
+            .recipients(Property.ofValue(Collections.singletonList("ed25519@kestra.io")))
             .build();
         var encryptOutput = encrypt.run(runContext);
 
         // signUsersKey only contains the recipient's own key, never the actual signer (hello)
         var decrypt = Decrypt.builder()
             .from(Property.ofValue(encryptOutput.getUri().toString()))
-            .privateKey(Property.ofValue(contactPrivate))
+            .privateKey(Property.ofValue(recipientPrivate))
             .privateKeyPassphrase(Property.ofValue("abc456"))
-            .signUsersKey(Property.ofValue(Collections.singletonList(contactPublic)))
+            .signUsersKey(Property.ofValue(Collections.singletonList(recipientPublic)))
             .build();
 
         assertThrows(PGPException.class, () -> decrypt.run(runContext));
@@ -383,8 +381,8 @@ class DecryptSignatureVerificationTest {
     void requiredSignerUsersMismatchRejected() throws Exception {
         var runContext = runContextFactory.of();
 
-        var contactPublic = readResource("pgp/contact-key.pub");
-        var contactPrivate = readResource("pgp/contact-key.sec");
+        var recipientPublic = readResource("pgp/ed25519-key.pub");
+        var recipientPrivate = readResource("pgp/ed25519-key.sec");
         var helloPrivate = readResource("pgp/hello-key.sec");
         var helloPublic = readResource("pgp/hello-key.pub");
 
@@ -393,13 +391,12 @@ class DecryptSignatureVerificationTest {
 
         var encrypt = Encrypt.builder()
             .from(Property.ofValue(fileStorage.toString()))
-            .key(Property.ofValue(contactPublic))
-            .allowLegacyKeys(Property.ofValue(true))
+            .key(Property.ofValue(recipientPublic))
             .signPublicKey(Property.ofValue(helloPublic))
             .signPrivateKey(Property.ofValue(helloPrivate))
             .signPassphrase(Property.ofValue("abc456"))
             .signUser(Property.ofValue("hello@kestra.io"))
-            .recipients(Property.ofValue(Collections.singletonList("contact@kestra.io")))
+            .recipients(Property.ofValue(Collections.singletonList("ed25519@kestra.io")))
             .build();
         var encryptOutput = encrypt.run(runContext);
 
@@ -407,7 +404,7 @@ class DecryptSignatureVerificationTest {
         // a different user id
         var decrypt = Decrypt.builder()
             .from(Property.ofValue(encryptOutput.getUri().toString()))
-            .privateKey(Property.ofValue(contactPrivate))
+            .privateKey(Property.ofValue(recipientPrivate))
             .privateKeyPassphrase(Property.ofValue("abc456"))
             .signUsersKey(Property.ofValue(Collections.singletonList(helloPublic)))
             .requiredSignerUsers(Property.ofValue(Collections.singletonList("someone-else@kestra.io")))
@@ -420,8 +417,8 @@ class DecryptSignatureVerificationTest {
     void signedMessageWithMatchingSignerAndRequiredUserIsDecryptedAndContentMatches() throws Exception {
         var runContext = runContextFactory.of();
 
-        var contactPublic = readResource("pgp/contact-key.pub");
-        var contactPrivate = readResource("pgp/contact-key.sec");
+        var recipientPublic = readResource("pgp/ed25519-key.pub");
+        var recipientPrivate = readResource("pgp/ed25519-key.sec");
         var helloPrivate = readResource("pgp/hello-key.sec");
         var helloPublic = readResource("pgp/hello-key.pub");
 
@@ -430,19 +427,18 @@ class DecryptSignatureVerificationTest {
 
         var encrypt = Encrypt.builder()
             .from(Property.ofValue(fileStorage.toString()))
-            .key(Property.ofValue(contactPublic))
-            .allowLegacyKeys(Property.ofValue(true))
+            .key(Property.ofValue(recipientPublic))
             .signPublicKey(Property.ofValue(helloPublic))
             .signPrivateKey(Property.ofValue(helloPrivate))
             .signPassphrase(Property.ofValue("abc456"))
             .signUser(Property.ofValue("hello@kestra.io"))
-            .recipients(Property.ofValue(Collections.singletonList("contact@kestra.io")))
+            .recipients(Property.ofValue(Collections.singletonList("ed25519@kestra.io")))
             .build();
         var encryptOutput = encrypt.run(runContext);
 
         var decrypt = Decrypt.builder()
             .from(Property.ofValue(encryptOutput.getUri().toString()))
-            .privateKey(Property.ofValue(contactPrivate))
+            .privateKey(Property.ofValue(recipientPrivate))
             .privateKeyPassphrase(Property.ofValue("abc456"))
             .signUsersKey(Property.ofValue(Collections.singletonList(helloPublic)))
             .requiredSignerUsers(Property.ofValue(Collections.singletonList("hello@kestra.io")))

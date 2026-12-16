@@ -38,24 +38,24 @@ class EncryptDecryptTest {
     void run() throws Exception {
         RunContext runContext = runContextFactory.of();
 
-        String contactPublic = IOUtils.toString(
+        String recipientPublic = IOUtils.toString(
             new FileInputStream(
                 new File(
                     Objects.requireNonNull(
                         EncryptDecryptTest.class.getClassLoader()
-                            .getResource("pgp/contact-key.pub")
+                            .getResource("pgp/ed25519-key.pub")
                     )
                         .toURI()
                 )
             ), StandardCharsets.US_ASCII
         );
 
-        String contactPrivate = IOUtils.toString(
+        String recipientPrivate = IOUtils.toString(
             new FileInputStream(
                 new File(
                     Objects.requireNonNull(
                         EncryptDecryptTest.class.getClassLoader()
-                            .getResource("pgp/contact-key.sec")
+                            .getResource("pgp/ed25519-key.sec")
                     )
                         .toURI()
                 )
@@ -103,19 +103,18 @@ class EncryptDecryptTest {
 
         Encrypt encrypt = Encrypt.builder()
             .from(Property.ofValue(fileStorage.toString()))
-            .key(Property.ofValue(contactPublic))
-            .allowLegacyKeys(Property.ofValue(true))
+            .key(Property.ofValue(recipientPublic))
             .signPublicKey(Property.ofValue(helloPublic))
             .signPrivateKey(Property.ofValue(helloPrivate))
             .signPassphrase(Property.ofValue("abc456"))
             .signUser(Property.ofValue("hello@kestra.io"))
-            .recipients(Property.ofValue(Collections.singletonList("contact@kestra.io")))
+            .recipients(Property.ofValue(Collections.singletonList("ed25519@kestra.io")))
             .build();
         Encrypt.Output encryptOutput = encrypt.run(runContext);
 
         Decrypt decrypt = Decrypt.builder()
             .from(Property.ofValue(encryptOutput.getUri().toString()))
-            .privateKey(Property.ofValue(contactPrivate))
+            .privateKey(Property.ofValue(recipientPrivate))
             .privateKeyPassphrase(Property.ofValue("abc456"))
             .signUsersKey(Property.ofValue(Collections.singletonList(helloPublic)))
             .requiredSignerUsers(Property.ofValue(Collections.singletonList("hello@kestra.io")))
@@ -132,18 +131,18 @@ class EncryptDecryptTest {
     void runUnsigned() throws Exception {
         RunContext runContext = runContextFactory.of();
 
-        String contactPublic = IOUtils.toString(
+        String recipientPublic = IOUtils.toString(
             new FileInputStream(
                 new File(
-                    Objects.requireNonNull(EncryptDecryptTest.class.getClassLoader().getResource("pgp/contact-key.pub")).toURI()
+                    Objects.requireNonNull(EncryptDecryptTest.class.getClassLoader().getResource("pgp/ed25519-key.pub")).toURI()
                 )
             ), StandardCharsets.US_ASCII
         );
 
-        String contactPrivate = IOUtils.toString(
+        String recipientPrivate = IOUtils.toString(
             new FileInputStream(
                 new File(
-                    Objects.requireNonNull(EncryptDecryptTest.class.getClassLoader().getResource("pgp/contact-key.sec")).toURI()
+                    Objects.requireNonNull(EncryptDecryptTest.class.getClassLoader().getResource("pgp/ed25519-key.sec")).toURI()
                 )
             ), StandardCharsets.US_ASCII
         );
@@ -161,16 +160,15 @@ class EncryptDecryptTest {
 
         var encrypt = Encrypt.builder()
             .from(Property.ofValue(fileStorage.toString()))
-            .key(Property.ofValue(contactPublic))
-            .allowLegacyKeys(Property.ofValue(true))
-            .recipients(Property.ofValue(Collections.singletonList("contact@kestra.io")))
+            .key(Property.ofValue(recipientPublic))
+            .recipients(Property.ofValue(Collections.singletonList("ed25519@kestra.io")))
             .build();
 
         var encryptOutput = encrypt.run(runContext);
 
         var decrypt = Decrypt.builder()
             .from(Property.ofValue(encryptOutput.getUri().toString()))
-            .privateKey(Property.ofValue(contactPrivate))
+            .privateKey(Property.ofValue(recipientPrivate))
             .privateKeyPassphrase(Property.ofValue("abc456"))
             .build();
 

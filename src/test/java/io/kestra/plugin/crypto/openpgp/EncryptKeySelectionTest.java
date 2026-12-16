@@ -108,6 +108,14 @@ class EncryptKeySelectionTest {
     }
 
     @Test
+    void rejectsRecentSha1KeyRevocationWhenLegacyKeysAreAllowed() throws Exception {
+        var keyRing = sha1CertifiedKeyRing(true);
+
+        var exception = assertThrows(PGPException.class, () -> encrypt(keyRing, "sha1@kestra.io", true));
+        assertThat(exception.getMessage(), containsString("No usable encryption key"));
+    }
+
+    @Test
     void rejectsWeakEncryptionSubkey() throws Exception {
         var keyRing = weakEncryptionSubkeyKeyRing();
 
@@ -238,6 +246,10 @@ class EncryptKeySelectionTest {
     }
 
     private static PGPPublicKeyRing sha1CertifiedKeyRing() throws Exception {
+        return sha1CertifiedKeyRing(false);
+    }
+
+    private static PGPPublicKeyRing sha1CertifiedKeyRing(boolean addRecentKeyRevocation) throws Exception {
         var created = Date.from(Instant.parse("2022-01-01T00:00:00Z"));
         var primary = rsaKeyPair(created);
         var hashedSubpackets = new PGPSignatureSubpacketGenerator();
@@ -253,7 +265,23 @@ class EncryptKeySelectionTest {
             null
         );
         keyRingGenerator.addSubKey(rsaKeyPair(created), null, null);
-        return keyRingGenerator.generatePublicKeyRing();
+        var keyRing = keyRingGenerator.generatePublicKeyRing();
+
+        if (addRecentKeyRevocation) {
+            var revocationSubpackets = new PGPSignatureSubpacketGenerator();
+            revocationSubpackets.setSignatureCreationTime(false, new Date());
+            var revocationGenerator = new PGPSignatureGenerator(
+                new JcaPGPContentSignerBuilder(PublicKeyAlgorithmTags.RSA_GENERAL, HashAlgorithmTags.SHA1),
+                primary.getPublicKey()
+            );
+            revocationGenerator.init(PGPSignature.KEY_REVOCATION, primary.getPrivateKey());
+            revocationGenerator.setHashedSubpackets(revocationSubpackets.generate());
+            var revocation = revocationGenerator.generateCertification(primary.getPublicKey());
+            var revokedPrimary = PGPPublicKey.addCertification(keyRing.getPublicKey(), revocation);
+            keyRing = PGPPublicKeyRing.insertPublicKey(keyRing, revokedPrimary);
+        }
+
+        return keyRing;
     }
 
     private static PGPPublicKeyRing weakEncryptionSubkeyKeyRing() throws Exception {
