@@ -138,8 +138,8 @@ class EncryptSignUserTest {
     private Encrypt encryptTask(URI source, String signingKeyring, String signUser) throws Exception {
         return Encrypt.builder()
             .from(Property.ofValue(source.toString()))
-            .key(Property.ofValue(readResource("pgp/contact-key.pub")))
-            .recipients(Property.ofValue(List.of("contact@kestra.io")))
+            .key(Property.ofValue(readResource("pgp/ed25519-key.pub")))
+            .recipients(Property.ofValue(List.of("ed25519@kestra.io")))
             .signPrivateKey(Property.ofValue(signingKeyring))
             .signPassphrase(Property.ofValue(PASSPHRASE))
             .signUser(Property.ofValue(signUser))
@@ -150,7 +150,7 @@ class EncryptSignUserTest {
     private byte[] decryptRequiringSigner(RunContext runContext, URI encrypted, String signerPublicKey, String expectedSigner) throws Exception {
         var decrypt = Decrypt.builder()
             .from(Property.ofValue(encrypted.toString()))
-            .privateKey(Property.ofValue(readResource("pgp/contact-key.sec")))
+            .privateKey(Property.ofValue(readResource("pgp/ed25519-key.sec")))
             .privateKeyPassphrase(Property.ofValue(PASSPHRASE))
             .signUsersKey(Property.ofValue(List.of(signerPublicKey)))
             .requiredSignerUsers(Property.ofValue(List.of(expectedSigner)))
@@ -161,9 +161,9 @@ class EncryptSignUserTest {
         }
     }
 
-    // Opens the encrypted message for the contact recipient and returns the key ID announced by its one-pass signature.
+    // Opens the encrypted message for the Ed25519 recipient and returns the key ID announced by its one-pass signature.
     private long signerKeyId(URI encrypted) throws Exception {
-        var recipient = parseSecretKeyRing(readResource("pgp/contact-key.sec"));
+        var recipient = parseSecretKeyRing(readResource("pgp/ed25519-key.sec"));
 
         try (var in = PGPUtil.getDecoderStream(storageInterface.get(TenantService.MAIN_TENANT, null, encrypted))) {
             var encryptedData = (PGPPublicKeyEncryptedData) ((PGPEncryptedDataList) new JcaPGPObjectFactory(in).nextObject()).get(0);
@@ -228,8 +228,8 @@ class EncryptSignUserTest {
         var runContext = runContextFactory.of();
         var encrypt = Encrypt.builder()
             .from(Property.ofValue(storeSourceFile().toString()))
-            .key(Property.ofValue(readResource("pgp/contact-key.pub")))
-            .recipients(Property.ofValue(List.of("contact@kestra.io")))
+            .key(Property.ofValue(readResource("pgp/ed25519-key.pub")))
+            .recipients(Property.ofValue(List.of("ed25519@kestra.io")))
             .signPrivateKey(Property.ofValue(readResource("pgp/hello-key.sec")))
             .signPassphrase(Property.ofValue(PASSPHRASE))
             .build();
@@ -275,8 +275,8 @@ class EncryptSignUserTest {
 
         var encrypt = Encrypt.builder()
             .from(Property.ofValue(storeSourceFile().toString()))
-            .key(Property.ofValue(readResource("pgp/contact-key.pub")))
-            .recipients(Property.ofValue(List.of("contact@kestra.io")))
+            .key(Property.ofValue(readResource("pgp/ed25519-key.pub")))
+            .recipients(Property.ofValue(List.of("ed25519@kestra.io")))
             .signPrivateKey(Property.ofValue(keyring))
             .signPassphrase(Property.ofValue(PASSPHRASE))
             .signUser(Property.ofExpression("{{ signer }}"))
