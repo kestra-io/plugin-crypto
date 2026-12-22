@@ -248,7 +248,7 @@ class DecryptIntegrityTest {
             var tampered = message.clone();
             tampered[position] ^= 0x01;
             try {
-                if (!Arrays.equals(plaintext, decrypt(tampered))) {
+                if (!Arrays.equals(plaintext, decrypt(tampered, "pgp/ed25519-key.sec"))) {
                     corruptedOutputs++;
                 }
             } catch (Exception e) {

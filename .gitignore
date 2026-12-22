@@ -5,7 +5,6 @@ build/
 target/
 out/
 .idea
-.vscode
 *.iml
 *.ipr
 *.iws
@@ -16,3 +15,5 @@ out/
 src/test/resources/application-test.yml
 .factorypath
 bin/
+config.bat
+node_modules
