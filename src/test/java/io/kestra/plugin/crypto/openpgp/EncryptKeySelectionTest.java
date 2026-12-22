@@ -91,6 +91,27 @@ class EncryptKeySelectionTest {
     }
 
     @Test
+    void rejectsLegacyContactRecipientKeyByDefault() throws Exception {
+        var keyRing = publicKeyRing("contact");
+        assertLegacyContactKeyStrength(keyRing);
+
+        var exception = assertThrows(PGPException.class, () -> encrypt(keyRing, "contact@kestra.io"));
+        assertThat(exception.getMessage(), containsString("No usable encryption key"));
+    }
+
+    @Test
+    void encryptsAndDecryptsWithLegacyContactRecipientKeyWhenAllowed() throws Exception {
+        var runContext = runContextFactory.of();
+        var keyRing = publicKeyRing("contact");
+        assertLegacyContactKeyStrength(keyRing);
+
+        var encrypted = encrypt(keyRing, "contact@kestra.io", true);
+
+        assertThat(recipientKeyId(encrypted), is(encryptionSubkey("contact").getKeyID()));
+        assertThat(decrypt(runContext, encrypted, "contact"), is(CONTENT));
+    }
+
+    @Test
     void rejectsKeySelfSignedWithSha1ByDefault() throws Exception {
         var keyRing = sha1CertifiedKeyRing();
 
@@ -386,12 +407,26 @@ class EncryptKeySelectionTest {
     }
 
     private PGPPublicKey encryptionSubkey(String keyName) throws Exception {
+        var keys = publicKeyRing(keyName).getPublicKeys();
+        keys.next();
+        return keys.next();
+    }
+
+    private PGPPublicKeyRing publicKeyRing(String keyName) throws Exception {
         try (InputStream in = PGPUtil.getDecoderStream(new ByteArrayInputStream(resource(keyName + "-key.pub").getBytes(StandardCharsets.US_ASCII)))) {
-            var keyRing = new PGPPublicKeyRing(in, new JcaKeyFingerprintCalculator());
-            var keys = keyRing.getPublicKeys();
-            keys.next();
-            return keys.next();
+            return new PGPPublicKeyRing(in, new JcaKeyFingerprintCalculator());
         }
+    }
+
+    private void assertLegacyContactKeyStrength(PGPPublicKeyRing keyRing) {
+        assertThat(keyRing.getPublicKey().getAlgorithm(), is(PublicKeyAlgorithmTags.RSA_GENERAL));
+        assertThat(keyRing.getPublicKey().getBitStrength(), is(1024));
+
+        var keys = keyRing.getPublicKeys();
+        keys.next();
+        var encryptionKey = keys.next();
+        assertThat(encryptionKey.getAlgorithm(), is(PublicKeyAlgorithmTags.ELGAMAL_ENCRYPT));
+        assertThat(encryptionKey.getBitStrength(), is(1024));
     }
 
     private String resource(String name) throws Exception {
