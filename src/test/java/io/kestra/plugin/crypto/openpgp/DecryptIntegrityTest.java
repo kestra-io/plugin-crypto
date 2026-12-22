@@ -160,9 +160,13 @@ class DecryptIntegrityTest {
     }
 
     private byte[] decrypt(byte[] message) throws Exception {
+        return decrypt(message, "pgp/contact-key.sec");
+    }
+
+    private byte[] decrypt(byte[] message, String privateKeyResource) throws Exception {
         var decrypt = Decrypt.builder()
             .from(Property.ofValue(storeFile(message).toString()))
-            .privateKey(Property.ofValue(readResource("pgp/contact-key.sec")))
+            .privateKey(Property.ofValue(readResource(privateKeyResource)))
             .privateKeyPassphrase(Property.ofValue("abc456"))
             .build();
         var output = decrypt.run(runContextFactory.of());
@@ -193,14 +197,14 @@ class DecryptIntegrityTest {
 
         var encrypt = Encrypt.builder()
             .from(Property.ofValue(storeFile(plaintext).toString()))
-            .key(Property.ofValue(readResource("pgp/contact-key.pub")))
-            .recipients(Property.ofValue(Collections.singletonList("contact@kestra.io")))
+            .key(Property.ofValue(readResource("pgp/ed25519-key.pub")))
+            .recipients(Property.ofValue(Collections.singletonList("ed25519@kestra.io")))
             .build();
         var encryptOutput = encrypt.run(runContextFactory.of());
 
         var armored = IOUtils.toByteArray(storageInterface.get(TenantService.MAIN_TENANT, null, encryptOutput.getUri()));
         var message = IOUtils.toByteArray(PGPUtil.getDecoderStream(new ByteArrayInputStream(armored)));
-        assertArrayEquals(plaintext, decrypt(message));
+        assertArrayEquals(plaintext, decrypt(message, "pgp/ed25519-key.sec"));
 
         assertThat(countCorruptedOutputs(message, plaintext), is(0));
     }
@@ -212,18 +216,18 @@ class DecryptIntegrityTest {
         var plaintext = weaklyCompressibleText(456);
         var encrypt = Encrypt.builder()
             .from(Property.ofValue(storeFile(plaintext).toString()))
-            .key(Property.ofValue(readResource("pgp/contact-key.pub")))
+            .key(Property.ofValue(readResource("pgp/ed25519-key.pub")))
             .signPublicKey(Property.ofValue(readResource("pgp/hello-key.pub")))
             .signPrivateKey(Property.ofValue(readResource("pgp/hello-key.sec")))
             .signPassphrase(Property.ofValue("abc456"))
             .signUser(Property.ofValue("hello@kestra.io"))
-            .recipients(Property.ofValue(Collections.singletonList("contact@kestra.io")))
+            .recipients(Property.ofValue(Collections.singletonList("ed25519@kestra.io")))
             .build();
         var encryptOutput = encrypt.run(runContextFactory.of());
 
         var armored = IOUtils.toByteArray(storageInterface.get(TenantService.MAIN_TENANT, null, encryptOutput.getUri()));
         var message = IOUtils.toByteArray(PGPUtil.getDecoderStream(new ByteArrayInputStream(armored)));
-        assertArrayEquals(plaintext, decrypt(message));
+        assertArrayEquals(plaintext, decrypt(message, "pgp/ed25519-key.sec"));
 
         assertThat(countCorruptedOutputs(message, plaintext), is(0));
     }
@@ -244,7 +248,7 @@ class DecryptIntegrityTest {
             var tampered = message.clone();
             tampered[position] ^= 0x01;
             try {
-                if (!Arrays.equals(plaintext, decrypt(tampered))) {
+                if (!Arrays.equals(plaintext, decrypt(tampered, "pgp/ed25519-key.sec"))) {
                     corruptedOutputs++;
                 }
             } catch (Exception e) {
