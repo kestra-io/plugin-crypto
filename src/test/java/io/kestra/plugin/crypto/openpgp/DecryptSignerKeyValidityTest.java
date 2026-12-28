@@ -82,8 +82,8 @@ class DecryptSignerKeyValidityTest {
             var primary = rsaKeyPair();
             var revoked = revokePrimary(keyRing(primary, null), primary, reason);
 
-            assertRejected(primary, BEFORE_INVALIDATION, revoked);
-            assertRejected(primary, NOW, revoked);
+            assertRevoked(primary, BEFORE_INVALIDATION, revoked);
+            assertRevoked(primary, NOW, revoked);
         }
     }
 
@@ -92,7 +92,7 @@ class DecryptSignerKeyValidityTest {
         var primary = rsaKeyPair();
         var revoked = revokePrimary(keyRing(primary, null), primary, RevocationReasonTags.KEY_SUPERSEDED);
 
-        assertRejected(primary, NOW, revoked);
+        assertRevoked(primary, NOW, revoked);
         assertThat(decrypt(primary, BEFORE_INVALIDATION, revoked), is(CONTENT));
     }
 
@@ -101,8 +101,26 @@ class DecryptSignerKeyValidityTest {
         var primary = rsaKeyPair();
         var expired = keyRing(primary, Duration.between(KEY_CREATED, INVALIDATED));
 
-        assertRejected(primary, NOW, expired);
+        assertExpired(primary, NOW, expired);
         assertThat(decrypt(primary, BEFORE_INVALIDATION, expired), is(CONTENT));
+    }
+
+    @Test
+    void rejectsSubkeyOutlivingItsExpiredPrimaryKey() throws Exception {
+        var primary = rsaKeyPair();
+        var subkey = rsaKeyPair();
+        var expired = keyRing(primary, Duration.between(KEY_CREATED, INVALIDATED), subkey);
+
+        assertExpired(subkey, NOW, expired);
+    }
+
+    // gpg replaces the self-signature on renewal, so the renewed key holds none that predates the message.
+    @Test
+    void acceptsFileSignedBeforeKeyRenewal() throws Exception {
+        var primary = rsaKeyPair();
+        var renewed = keyRing(primary, INVALIDATED, Duration.ofDays(365));
+
+        assertThat(decrypt(primary, BEFORE_INVALIDATION, renewed), is(CONTENT));
     }
 
     @Test
@@ -113,7 +131,7 @@ class DecryptSignerKeyValidityTest {
         var revoked = revoke(valid, primary, subkey.getPublicKey(), RevocationReasonTags.KEY_COMPROMISED);
 
         assertThat(decrypt(subkey, NOW, valid), is(CONTENT));
-        assertRejected(subkey, NOW, revoked);
+        assertRevoked(subkey, NOW, revoked);
     }
 
     @Test
@@ -122,7 +140,7 @@ class DecryptSignerKeyValidityTest {
         var subkey = rsaKeyPair();
         var revoked = revokePrimary(keyRing(primary, null, subkey), primary, RevocationReasonTags.KEY_COMPROMISED);
 
-        assertRejected(subkey, NOW, revoked);
+        assertRevoked(subkey, NOW, revoked);
     }
 
     @Test
@@ -131,8 +149,8 @@ class DecryptSignerKeyValidityTest {
         var stale = keyRing(primary, null);
         var revoked = revokePrimary(stale, primary, RevocationReasonTags.KEY_COMPROMISED);
 
-        assertRejected(primary, NOW, stale, revoked);
-        assertRejected(primary, NOW, revoked, stale);
+        assertRevoked(primary, NOW, stale, revoked);
+        assertRevoked(primary, NOW, revoked, stale);
     }
 
     @Test
@@ -151,16 +169,21 @@ class DecryptSignerKeyValidityTest {
         assertThat(decrypt(primary, NOW, expired, renewed), is(CONTENT));
     }
 
-    private void assertRejected(PGPKeyPair signingKey, Instant signedAt, PGPPublicKeyRing... signerKeys) {
+    private void assertRevoked(PGPKeyPair signingKey, Instant signedAt, PGPPublicKeyRing... signerKeys) {
         var exception = assertThrows(PGPException.class, () -> decrypt(signingKey, signedAt, signerKeys));
-        assertThat(exception.getMessage(), containsString("was not valid when the message was signed"));
+        assertThat(exception.getMessage(), containsString("is revoked"));
+    }
+
+    private void assertExpired(PGPKeyPair signingKey, Instant signedAt, PGPPublicKeyRing... signerKeys) {
+        var exception = assertThrows(PGPException.class, () -> decrypt(signingKey, signedAt, signerKeys));
+        assertThat(exception.getMessage(), containsString("was expired when the message was signed"));
     }
 
     private String decrypt(PGPKeyPair signingKey, Instant signedAt, PGPPublicKeyRing... signerKeys) throws Exception {
         var message = storageInterface.put(
             TenantService.MAIN_TENANT,
             null,
-            new URI("/" + FriendlyId.createFriendlyId()),
+            new URI("/%s".formatted(FriendlyId.createFriendlyId())),
             new ByteArrayInputStream(signedMessage(signingKey, signedAt))
         );
         var armoredKeys = new String[signerKeys.length];
@@ -215,8 +238,12 @@ class DecryptSignerKeyValidityTest {
     }
 
     private static PGPPublicKeyRing keyRing(PGPKeyPair primary, Duration validity, PGPKeyPair... signingSubkeys) throws Exception {
+        return keyRing(primary, KEY_CREATED, validity, signingSubkeys);
+    }
+
+    private static PGPPublicKeyRing keyRing(PGPKeyPair primary, Instant selfSignedAt, Duration validity, PGPKeyPair... signingSubkeys) throws Exception {
         var subpackets = new PGPSignatureSubpacketGenerator();
-        subpackets.setSignatureCreationTime(false, Date.from(KEY_CREATED));
+        subpackets.setSignatureCreationTime(false, Date.from(selfSignedAt));
         subpackets.setKeyFlags(false, KeyFlags.CERTIFY_OTHER | KeyFlags.SIGN_DATA);
         if (validity != null) {
             subpackets.setKeyExpirationTime(false, validity.toSeconds());
@@ -236,12 +263,6 @@ class DecryptSignerKeyValidityTest {
             var binding = new PGPSignatureSubpacketGenerator();
             binding.setSignatureCreationTime(false, Date.from(KEY_CREATED));
             binding.setKeyFlags(false, KeyFlags.SIGN_DATA);
-            var crossCertification = new PGPSignatureSubpacketGenerator();
-            crossCertification.setSignatureCreationTime(false, Date.from(KEY_CREATED));
-            binding.addEmbeddedSignature(
-                false,
-                signatureGenerator(subkey, PGPSignature.PRIMARYKEY_BINDING, crossCertification).generateCertification(primary.getPublicKey(), subkey.getPublicKey())
-            );
             generator.addSubKey(subkey, binding.generate(), null);
         }
         return generator.generatePublicKeyRing();
@@ -284,7 +305,7 @@ class DecryptSignerKeyValidityTest {
     }
 
     private static String resource(String name) throws Exception {
-        try (var in = Objects.requireNonNull(DecryptSignerKeyValidityTest.class.getClassLoader().getResourceAsStream("pgp/" + name))) {
+        try (var in = Objects.requireNonNull(DecryptSignerKeyValidityTest.class.getClassLoader().getResourceAsStream("pgp/%s".formatted(name)))) {
             return new String(in.readAllBytes(), StandardCharsets.US_ASCII);
         }
     }

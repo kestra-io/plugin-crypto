@@ -4,7 +4,6 @@ import java.io.*;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
 import java.util.Objects;
@@ -13,8 +12,6 @@ import javax.crypto.AEADBadTagException;
 
 import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.bouncycastle.openpgp.*;
-import org.bouncycastle.openpgp.api.OpenPGPCertificate;
-import org.bouncycastle.openpgp.api.jcajce.JcaOpenPGPImplementation;
 import org.bouncycastle.openpgp.operator.jcajce.*;
 import org.bouncycastle.util.io.Streams;
 import org.slf4j.Logger;
@@ -114,7 +111,7 @@ public class Decrypt extends AbstractPgp implements RunnableTask<Decrypt.Output>
 
     @Schema(
         title = "Allowed signer public keys",
-        description = "Optional list of ASCII-armored public keys used to verify the message's one-pass signature. When set, decryption fails if the message is unsigned, if the signature was not produced by one of these keys, if the signature itself does not verify, or if the signer key was expired or revoked when the message was signed. A key revoked as compromised or without a reason is always rejected. To apply a revocation, provide the updated public key here."
+        description = "Optional list of ASCII-armored public keys used to verify the message's one-pass signature. When set, decryption fails if the message is unsigned, if the signature was not produced by one of these keys, if the signature itself does not verify, or if the signer key was revoked or expired when the message was signed. A key revoked as compromised or without a reason is always rejected. Provide each key as its own list item, and add the updated public key when a signer revokes or renews it."
     )
     @PluginProperty(group = "connection")
     private Property<List<String>> signUsersKey;
@@ -304,7 +301,8 @@ public class Decrypt extends AbstractPgp implements RunnableTask<Decrypt.Output>
                             );
                         }
 
-                        verifySignerKeyValidity(signerKeyRing, signerKey.getKeyID(), matchingSignature.getCreationTime());
+                        verifyNotRevokedOrExpired(signerKeyRing.getPublicKey(), matchingSignature.getCreationTime());
+                        verifyNotRevokedOrExpired(signerKey, matchingSignature.getCreationTime());
 
                         if (!rRequiredSignerUsers.isEmpty()) {
                             // User IDs live on the key ring's primary key, not on a signing subkey
@@ -410,40 +408,34 @@ public class Decrypt extends AbstractPgp implements RunnableTask<Decrypt.Output>
         return start >= 0 && end > start ? userId.substring(start + 1, end) : null;
     }
 
-    /**
-     * Merges every copy of the signer's key ring, so a revocation or renewal present in only one of them is not missed.
-     */
+    // Copies of the same key are merged, so a revocation or renewal present in only one of them is not missed.
     private static PGPPublicKeyRing findPublicKeyRing(List<PGPPublicKeyRingCollection> collections, long keyID) throws PGPException {
-        var rings = new ArrayList<PGPPublicKeyRing>();
-        collections.forEach(collection -> collection.getKeyRings().forEachRemaining(rings::add));
-
-        var match = rings.stream().filter(ring -> ring.getPublicKey(keyID) != null).findFirst().orElse(null);
-        if (match == null) {
-            return null;
-        }
-
-        var merged = match;
-        for (var ring : rings) {
-            if (ring != match && Arrays.equals(ring.getPublicKey().getFingerprint(), match.getPublicKey().getFingerprint())) {
-                merged = PGPPublicKeyRing.join(merged, ring);
+        PGPPublicKeyRing match = null;
+        for (var collection : collections) {
+            for (var ring : collection) {
+                if (ring.getPublicKey(keyID) != null) {
+                    match = match == null ? ring : PGPPublicKeyRing.join(match, ring);
+                }
             }
         }
-        return merged;
+        return match;
     }
 
-    /**
-     * A key revoked as compromised, or without a reason, is invalid at any date, so backdating the signature does not help.
-     */
-    private static void verifySignerKeyValidity(PGPPublicKeyRing signerKeyRing, long signerKeyId, Date signedAt) throws PGPException {
-        var isValid = new OpenPGPCertificate(signerKeyRing, new JcaOpenPGPImplementation(), KEY_POLICY)
-            .getValidKeys(signedAt).stream()
-            .anyMatch(key -> key.getPGPPublicKey().getKeyID() == signerKeyId);
+    private static void verifyNotRevokedOrExpired(PGPPublicKey key, Date signedAt) throws PGPException {
+        var keyId = Long.toHexString(key.getKeyID());
 
-        if (!isValid) {
-            throw new PGPException(
-                "Signer key " + Long.toHexString(signerKeyId) + " was not valid when the message was signed: it may be revoked or expired, "
-                    + "or use an algorithm or key size that is not accepted. Check it with `gpg --show-keys`, then ask the signer for a valid key."
-            );
+        var revocations = key.getSignaturesOfType(key.isMasterKey() ? PGPSignature.KEY_REVOCATION : PGPSignature.SUBKEY_REVOCATION);
+        while (revocations.hasNext()) {
+            var revocation = revocations.next();
+            // A hard revocation (compromised, or no reason given) applies at any date, since the holder of a leaked key can backdate signatures.
+            if (revocation.isHardRevocation() || !signedAt.before(revocation.getCreationTime())) {
+                throw new PGPException("Signer key %s is revoked. Ask the signer to sign the file with a valid key, then add that key to 'signUsersKey'.".formatted(keyId));
+            }
+        }
+
+        var validSeconds = key.getValidSeconds();
+        if (validSeconds > 0 && !signedAt.toInstant().isBefore(key.getCreationTime().toInstant().plusSeconds(validSeconds))) {
+            throw new PGPException("Signer key %s was expired when the message was signed. If the signer renewed it, add the updated public key to 'signUsersKey'.".formatted(keyId));
         }
     }
 
