@@ -4,7 +4,8 @@ import java.io.*;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Iterator;
+import java.util.Arrays;
+import java.util.Date;
 import java.util.List;
 import java.util.Objects;
 
@@ -12,6 +13,8 @@ import javax.crypto.AEADBadTagException;
 
 import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.bouncycastle.openpgp.*;
+import org.bouncycastle.openpgp.api.OpenPGPCertificate;
+import org.bouncycastle.openpgp.api.jcajce.JcaOpenPGPImplementation;
 import org.bouncycastle.openpgp.operator.jcajce.*;
 import org.bouncycastle.util.io.Streams;
 import org.slf4j.Logger;
@@ -111,7 +114,7 @@ public class Decrypt extends AbstractPgp implements RunnableTask<Decrypt.Output>
 
     @Schema(
         title = "Allowed signer public keys",
-        description = "Optional list of ASCII-armored public keys used to verify the message's one-pass signature. When set, decryption fails if the message is unsigned, if the signature was not produced by one of these keys, or if the signature itself does not verify."
+        description = "Optional list of ASCII-armored public keys used to verify the message's one-pass signature. When set, decryption fails if the message is unsigned, if the signature was not produced by one of these keys, if the signature itself does not verify, or if the signer key was expired or revoked when the message was signed. A key revoked as compromised or without a reason is always rejected. To apply a revocation, provide the updated public key here."
     )
     @PluginProperty(group = "connection")
     private Property<List<String>> signUsersKey;
@@ -301,6 +304,8 @@ public class Decrypt extends AbstractPgp implements RunnableTask<Decrypt.Output>
                             );
                         }
 
+                        verifySignerKeyValidity(signerKeyRing, signerKey.getKeyID(), matchingSignature.getCreationTime());
+
                         if (!rRequiredSignerUsers.isEmpty()) {
                             // User IDs live on the key ring's primary key, not on a signing subkey
                             // (GPG signs with a signing subkey by default, e.g. `gpg --sign`).
@@ -405,17 +410,41 @@ public class Decrypt extends AbstractPgp implements RunnableTask<Decrypt.Output>
         return start >= 0 && end > start ? userId.substring(start + 1, end) : null;
     }
 
-    private PGPPublicKeyRing findPublicKeyRing(List<PGPPublicKeyRingCollection> collections, long keyID) {
-        for (PGPPublicKeyRingCollection collection : collections) {
-            Iterator<PGPPublicKeyRing> rings = collection.getKeyRings();
-            while (rings.hasNext()) {
-                PGPPublicKeyRing ring = rings.next();
-                if (ring.getPublicKey(keyID) != null) {
-                    return ring;
-                }
+    /**
+     * Merges every copy of the signer's key ring, so a revocation or renewal present in only one of them is not missed.
+     */
+    private static PGPPublicKeyRing findPublicKeyRing(List<PGPPublicKeyRingCollection> collections, long keyID) throws PGPException {
+        var rings = new ArrayList<PGPPublicKeyRing>();
+        collections.forEach(collection -> collection.getKeyRings().forEachRemaining(rings::add));
+
+        var match = rings.stream().filter(ring -> ring.getPublicKey(keyID) != null).findFirst().orElse(null);
+        if (match == null) {
+            return null;
+        }
+
+        var merged = match;
+        for (var ring : rings) {
+            if (ring != match && Arrays.equals(ring.getPublicKey().getFingerprint(), match.getPublicKey().getFingerprint())) {
+                merged = PGPPublicKeyRing.join(merged, ring);
             }
         }
-        return null;
+        return merged;
+    }
+
+    /**
+     * A key revoked as compromised, or without a reason, is invalid at any date, so backdating the signature does not help.
+     */
+    private static void verifySignerKeyValidity(PGPPublicKeyRing signerKeyRing, long signerKeyId, Date signedAt) throws PGPException {
+        var isValid = new OpenPGPCertificate(signerKeyRing, new JcaOpenPGPImplementation(), KEY_POLICY)
+            .getValidKeys(signedAt).stream()
+            .anyMatch(key -> key.getPGPPublicKey().getKeyID() == signerKeyId);
+
+        if (!isValid) {
+            throw new PGPException(
+                "Signer key " + Long.toHexString(signerKeyId) + " was not valid when the message was signed: it may be revoked or expired, "
+                    + "or use an algorithm or key size that is not accepted. Check it with `gpg --show-keys`, then ask the signer for a valid key."
+            );
+        }
     }
 
     @Builder

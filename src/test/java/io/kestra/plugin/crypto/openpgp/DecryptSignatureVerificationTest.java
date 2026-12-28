@@ -270,7 +270,10 @@ class DecryptSignatureVerificationTest {
         );
 
         keyRingGenerator.addSubKey(encryptionSubKeyPair, encryptionSubpackets.generate(), null);
-        keyRingGenerator.addSubKey(signingSubKeyPair, signingSubpackets.generate(), null);
+        keyRingGenerator.addSubKey(
+            signingSubKeyPair, signingSubpackets.generate(), null,
+            new JcaPGPContentSignerBuilder(signingSubKeyPair.getPublicKey().getAlgorithm(), HashAlgorithmTags.SHA256)
+        );
 
         PGPSecretKeyRing secretKeyRing = keyRingGenerator.generateSecretKeyRing();
         PGPPublicKeyRing publicKeyRing = keyRingGenerator.generatePublicKeyRing();
