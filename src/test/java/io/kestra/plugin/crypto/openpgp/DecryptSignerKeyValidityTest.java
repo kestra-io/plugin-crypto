@@ -114,6 +114,46 @@ class DecryptSignerKeyValidityTest {
         assertExpired(subkey, NOW, expired);
     }
 
+    @Test
+    void appliesShortenedSubkeyExpiryWhateverTheOrderOfTheKeyCopies() throws Exception {
+        var primary = rsaKeyPair();
+        var subkey = rsaKeyPair();
+        var keyRing = keyRing(primary, null, subkey);
+        var old = rebind(keyRing, primary, subkey, KEY_CREATED, Duration.ofDays(365));
+        var shortened = rebind(keyRing, primary, subkey, BEFORE_INVALIDATION, Duration.between(KEY_CREATED, INVALIDATED));
+
+        assertExpired(subkey, NOW, shortened);
+        assertExpired(subkey, NOW, old, shortened);
+        assertExpired(subkey, NOW, shortened, old);
+        assertThat(decrypt(subkey, BEFORE_INVALIDATION, old, shortened), is(CONTENT));
+    }
+
+    @Test
+    void acceptsSubkeyRenewedWithoutExpiryWhateverTheOrderOfTheKeyCopies() throws Exception {
+        var primary = rsaKeyPair();
+        var subkey = rsaKeyPair();
+        var keyRing = keyRing(primary, null, subkey);
+        var expired = rebind(keyRing, primary, subkey, KEY_CREATED, Duration.between(KEY_CREATED, INVALIDATED));
+        var renewed = rebind(keyRing, primary, subkey, INVALIDATED, null);
+
+        assertThat(decrypt(subkey, NOW, expired, renewed), is(CONTENT));
+        assertThat(decrypt(subkey, NOW, renewed, expired), is(CONTENT));
+    }
+
+    @Test
+    void rejectsKeyWhoseExpiryIsOnlyInDirectKeySignature() throws Exception {
+        var primary = rsaKeyPair();
+        var keyRing = keyRing(primary, null);
+        var directKey = signatureGenerator(primary, PGPSignature.DIRECT_KEY, expiringSubpackets(KEY_CREATED, Duration.between(KEY_CREATED, INVALIDATED)));
+        var expired = PGPPublicKeyRing.insertPublicKey(
+            keyRing,
+            PGPPublicKey.addCertification(keyRing.getPublicKey(), directKey.generateCertification(primary.getPublicKey()))
+        );
+
+        assertExpired(primary, NOW, expired);
+        assertThat(decrypt(primary, BEFORE_INVALIDATION, expired), is(CONTENT));
+    }
+
     // gpg replaces the self-signature on renewal, so the renewed key holds none that predates the message.
     @Test
     void acceptsFileSignedBeforeKeyRenewal() throws Exception {
@@ -242,12 +282,8 @@ class DecryptSignerKeyValidityTest {
     }
 
     private static PGPPublicKeyRing keyRing(PGPKeyPair primary, Instant selfSignedAt, Duration validity, PGPKeyPair... signingSubkeys) throws Exception {
-        var subpackets = new PGPSignatureSubpacketGenerator();
-        subpackets.setSignatureCreationTime(false, Date.from(selfSignedAt));
+        var subpackets = expiringSubpackets(selfSignedAt, validity);
         subpackets.setKeyFlags(false, KeyFlags.CERTIFY_OTHER | KeyFlags.SIGN_DATA);
-        if (validity != null) {
-            subpackets.setKeyExpirationTime(false, validity.toSeconds());
-        }
         var signerBuilder = new JcaPGPContentSignerBuilder(PublicKeyAlgorithmTags.RSA_GENERAL, HashAlgorithmTags.SHA512);
         var generator = new PGPKeyRingGenerator(
             PGPSignature.POSITIVE_CERTIFICATION,
@@ -266,6 +302,24 @@ class DecryptSignerKeyValidityTest {
             generator.addSubKey(subkey, binding.generate(), null);
         }
         return generator.generatePublicKeyRing();
+    }
+
+    private static PGPSignatureSubpacketGenerator expiringSubpackets(Instant signedAt, Duration validity) {
+        var subpackets = new PGPSignatureSubpacketGenerator();
+        subpackets.setSignatureCreationTime(false, Date.from(signedAt));
+        if (validity != null) {
+            subpackets.setKeyExpirationTime(false, validity.toSeconds());
+        }
+        return subpackets;
+    }
+
+    // Replaces the subkey binding signature, as gpg does when the expiry of a subkey changes.
+    private static PGPPublicKeyRing rebind(PGPPublicKeyRing keyRing, PGPKeyPair primary, PGPKeyPair subkey, Instant boundAt, Duration validity) throws Exception {
+        var bound = keyRing.getPublicKey(subkey.getKeyID());
+        var unbound = PGPPublicKey.removeCertification(bound, bound.getSignaturesOfType(PGPSignature.SUBKEY_BINDING).next());
+        var binding = signatureGenerator(primary, PGPSignature.SUBKEY_BINDING, expiringSubpackets(boundAt, validity))
+            .generateCertification(primary.getPublicKey(), subkey.getPublicKey());
+        return PGPPublicKeyRing.insertPublicKey(keyRing, PGPPublicKey.addCertification(unbound, binding));
     }
 
     private static PGPPublicKeyRing revokePrimary(PGPPublicKeyRing keyRing, PGPKeyPair primary, byte reason) throws Exception {

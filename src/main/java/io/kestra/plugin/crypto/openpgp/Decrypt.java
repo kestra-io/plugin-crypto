@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 import javax.crypto.AEADBadTagException;
 
@@ -86,6 +87,10 @@ import static io.kestra.core.utils.Rethrow.throwFunction;
     }
 )
 public class Decrypt extends AbstractPgp implements RunnableTask<Decrypt.Output> {
+    private static final Set<Integer> USER_ID_CERTIFICATIONS = Set.of(
+        PGPSignature.DEFAULT_CERTIFICATION, PGPSignature.NO_CERTIFICATION, PGPSignature.CASUAL_CERTIFICATION, PGPSignature.POSITIVE_CERTIFICATION
+    );
+
     @Schema(
         title = "Source file to decrypt",
         description = "Kestra internal storage URI or templated path to the encrypted message."
@@ -433,10 +438,35 @@ public class Decrypt extends AbstractPgp implements RunnableTask<Decrypt.Output>
             }
         }
 
-        var validSeconds = key.getValidSeconds();
+        var validSeconds = validSeconds(key);
         if (validSeconds > 0 && !signedAt.toInstant().isBefore(key.getCreationTime().toInstant().plusSeconds(validSeconds))) {
             throw new PGPException("Signer key %s was expired when the message was signed. If the signer renewed it, add the updated public key to 'signUsersKey'.".formatted(keyId));
         }
+    }
+
+    // PGPPublicKey.getValidSeconds() returns the longest expiry of a subkey, not the latest, and misses one set only by a direct-key signature.
+    private static long validSeconds(PGPPublicKey key) {
+        if (!key.isMasterKey()) {
+            return latestValidSeconds(key, Set.of(PGPSignature.SUBKEY_BINDING));
+        }
+        var directKeyValidSeconds = latestValidSeconds(key, Set.of(PGPSignature.DIRECT_KEY));
+        return directKeyValidSeconds > 0 ? directKeyValidSeconds : latestValidSeconds(key, USER_ID_CERTIFICATIONS);
+    }
+
+    private static long latestValidSeconds(PGPPublicKey key, Set<Integer> signatureTypes) {
+        PGPSignature latest = null;
+        var signatures = key.getSignatures();
+        while (signatures.hasNext()) {
+            var signature = signatures.next();
+            var isThirdParty = key.isMasterKey() && signature.getKeyID() != key.getKeyID();
+            if (
+                !isThirdParty && signatureTypes.contains(signature.getSignatureType())
+                    && (latest == null || signature.getCreationTime().after(latest.getCreationTime()))
+            ) {
+                latest = signature;
+            }
+        }
+        return latest == null || latest.getHashedSubPackets() == null ? 0 : latest.getHashedSubPackets().getKeyExpirationTime();
     }
 
     @Builder
