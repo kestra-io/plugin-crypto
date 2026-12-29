@@ -137,6 +137,7 @@ class EncryptSignUserTest {
 
     private Encrypt encryptTask(URI source, String signingKeyring, String signUser) throws Exception {
         return Encrypt.builder()
+            .allowLegacyKeys(Property.ofValue(true)) // contact fixture is a 1024-bit legacy key
             .from(Property.ofValue(source.toString()))
             .key(Property.ofValue(readResource("pgp/contact-key.pub")))
             .recipients(Property.ofValue(List.of("contact@kestra.io")))
@@ -227,6 +228,7 @@ class EncryptSignUserTest {
     void missingSignUserRejectedWhenSigningKeyIsSet() throws Exception {
         var runContext = runContextFactory.of();
         var encrypt = Encrypt.builder()
+            .allowLegacyKeys(Property.ofValue(true)) // contact fixture is a 1024-bit legacy key
             .from(Property.ofValue(storeSourceFile().toString()))
             .key(Property.ofValue(readResource("pgp/contact-key.pub")))
             .recipients(Property.ofValue(List.of("contact@kestra.io")))
@@ -274,6 +276,7 @@ class EncryptSignUserTest {
         );
 
         var encrypt = Encrypt.builder()
+            .allowLegacyKeys(Property.ofValue(true)) // contact fixture is a 1024-bit legacy key
             .from(Property.ofValue(storeSourceFile().toString()))
             .key(Property.ofValue(readResource("pgp/contact-key.pub")))
             .recipients(Property.ofValue(List.of("contact@kestra.io")))

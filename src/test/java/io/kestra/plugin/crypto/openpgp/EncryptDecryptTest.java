@@ -102,6 +102,7 @@ class EncryptDecryptTest {
         );
 
         Encrypt encrypt = Encrypt.builder()
+            .allowLegacyKeys(Property.ofValue(true)) // contact fixture is a 1024-bit legacy key
             .from(Property.ofValue(fileStorage.toString()))
             .key(Property.ofValue(contactPublic))
             .signPublicKey(Property.ofValue(helloPublic))
@@ -159,6 +160,7 @@ class EncryptDecryptTest {
         );
 
         var encrypt = Encrypt.builder()
+            .allowLegacyKeys(Property.ofValue(true)) // contact fixture is a 1024-bit legacy key
             .from(Property.ofValue(fileStorage.toString()))
             .key(Property.ofValue(contactPublic))
             .recipients(Property.ofValue(Collections.singletonList("contact@kestra.io")))

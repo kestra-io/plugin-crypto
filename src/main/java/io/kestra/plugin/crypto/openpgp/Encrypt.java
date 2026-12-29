@@ -96,7 +96,15 @@ import lombok.experimental.SuperBuilder;
     }
 )
 public class Encrypt extends AbstractPgp implements RunnableTask<Encrypt.Output> {
+    // Default: RSA, ElGamal and DSA keys must be at least 2048 bits, and SHA-1
+    // certification signatures are not accepted. The legacy policy restores the
+    // previous 1024-bit minimum and SHA-1 acceptance for old recipient keys.
     private static final OpenPGPPolicy KEY_POLICY = new OpenPGPDefaultPolicy()
+        .acceptPublicKeyAlgorithmWithMinimalStrength(PublicKeyAlgorithmTags.RSA_GENERAL, 2048)
+        .acceptPublicKeyAlgorithmWithMinimalStrength(PublicKeyAlgorithmTags.ELGAMAL_ENCRYPT, 2048)
+        .acceptPublicKeyAlgorithmWithMinimalStrength(PublicKeyAlgorithmTags.DSA, 2048);
+
+    private static final OpenPGPPolicy LEGACY_KEY_POLICY = new OpenPGPDefaultPolicy()
         .acceptPublicKeyAlgorithmWithMinimalStrength(PublicKeyAlgorithmTags.RSA_GENERAL, 1024)
         .acceptPublicKeyAlgorithmWithMinimalStrength(PublicKeyAlgorithmTags.ELGAMAL_ENCRYPT, 1024)
         .acceptPublicKeyAlgorithmWithMinimalStrength(PublicKeyAlgorithmTags.DSA, 1024)
@@ -160,6 +168,19 @@ public class Encrypt extends AbstractPgp implements RunnableTask<Encrypt.Output>
     @PluginProperty(group = "advanced")
     private Property<String> signUser;
 
+    @Schema(
+        title = "Allow legacy recipient keys",
+        description = """
+            By default, RSA, ElGamal and DSA recipient keys below 2048 bits and keys whose
+            certification signatures use SHA-1 are rejected. Set this to `true` only to keep
+            encrypting to a legacy recipient key that cannot be replaced yet.
+            """,
+        defaultValue = "false"
+    )
+    @Builder.Default
+    @PluginProperty(group = "advanced")
+    private Property<Boolean> allowLegacyKeys = Property.ofValue(false);
+
     @Override
     public Encrypt.Output run(RunContext runContext) throws Exception {
         var logger = runContext.logger();
@@ -176,7 +197,8 @@ public class Encrypt extends AbstractPgp implements RunnableTask<Encrypt.Output>
             pubKeyRings = new PGPPublicKeyRingCollection(pubKeyIn, new JcaKeyFingerprintCalculator());
         }
 
-        var encryptionKey = encryptionKey(pubKeyRings.getKeyRings().next());
+        var rAllowLegacyKeys = this.allowLegacyKeys != null && runContext.render(this.allowLegacyKeys).as(Boolean.class).orElse(false);
+        var encryptionKey = encryptionKey(pubKeyRings.getKeyRings().next(), rAllowLegacyKeys ? LEGACY_KEY_POLICY : KEY_POLICY);
 
         PGPSignatureGenerator signatureGenerator = null;
         if (this.signPrivateKey != null) {
@@ -285,10 +307,10 @@ public class Encrypt extends AbstractPgp implements RunnableTask<Encrypt.Output>
         return matches.getFirst();
     }
 
-    private static PGPPublicKey encryptionKey(PGPPublicKeyRing keyRing) throws PGPException {
+    private static PGPPublicKey encryptionKey(PGPPublicKeyRing keyRing, OpenPGPPolicy keyPolicy) throws PGPException {
         var now = new Date();
-        var encryptionKeys = new OpenPGPCertificate(keyRing, new JcaOpenPGPImplementation(), KEY_POLICY).getValidKeys(now).stream()
-            .filter(key -> key.getPGPPublicKey().isEncryptionKey() && KEY_POLICY.isAcceptableEncryptionKey(key.getPGPPublicKey()) && allowsEncryption(key, now))
+        var encryptionKeys = new OpenPGPCertificate(keyRing, new JcaOpenPGPImplementation(), keyPolicy).getValidKeys(now).stream()
+            .filter(key -> key.getPGPPublicKey().isEncryptionKey() && keyPolicy.isAcceptableEncryptionKey(key.getPGPPublicKey()) && allowsEncryption(key, now))
             .toList();
 
         return encryptionKeys.stream()
@@ -299,7 +321,9 @@ public class Encrypt extends AbstractPgp implements RunnableTask<Encrypt.Output>
             .orElseThrow(
                 () -> new PGPException(
                     "No usable encryption key found in the first key ring of `key`: it may be expired or revoked, have no encryption key, "
-                        + "or use an algorithm or key size that is not accepted. Check it with `gpg --show-keys`, then renew or replace it."
+                        + "or use an algorithm or key size that is not accepted (RSA, ElGamal and DSA keys must be at least 2048 bits, "
+                        + "and SHA-1 certification signatures are rejected). Check it with `gpg --show-keys`, then renew or replace it, "
+                        + "or set `allowLegacyKeys: true` for a legacy recipient."
                 )
             );
     }

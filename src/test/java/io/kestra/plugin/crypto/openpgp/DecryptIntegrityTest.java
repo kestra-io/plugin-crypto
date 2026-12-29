@@ -192,6 +192,7 @@ class DecryptIntegrityTest {
         var plaintext = weaklyCompressibleText(123);
 
         var encrypt = Encrypt.builder()
+            .allowLegacyKeys(Property.ofValue(true)) // contact fixture is a 1024-bit legacy key
             .from(Property.ofValue(storeFile(plaintext).toString()))
             .key(Property.ofValue(readResource("pgp/contact-key.pub")))
             .recipients(Property.ofValue(Collections.singletonList("contact@kestra.io")))
@@ -211,6 +212,7 @@ class DecryptIntegrityTest {
         // integrity check left on this path
         var plaintext = weaklyCompressibleText(456);
         var encrypt = Encrypt.builder()
+            .allowLegacyKeys(Property.ofValue(true)) // contact fixture is a 1024-bit legacy key
             .from(Property.ofValue(storeFile(plaintext).toString()))
             .key(Property.ofValue(readResource("pgp/contact-key.pub")))
             .signPublicKey(Property.ofValue(readResource("pgp/hello-key.pub")))

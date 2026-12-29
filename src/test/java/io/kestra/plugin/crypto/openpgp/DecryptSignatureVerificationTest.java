@@ -298,6 +298,7 @@ class DecryptSignatureVerificationTest {
         var fileStorage = storeFile(IOUtils.toByteArray(new FileInputStream(file)));
 
         var encrypt = Encrypt.builder()
+            .allowLegacyKeys(Property.ofValue(true)) // contact fixture is a 1024-bit legacy key
             .from(Property.ofValue(fileStorage.toString()))
             .key(Property.ofValue(contactPublic))
             .recipients(Property.ofValue(Collections.singletonList("contact@kestra.io")))
@@ -327,6 +328,7 @@ class DecryptSignatureVerificationTest {
         var fileStorage = storeFile(IOUtils.toByteArray(new FileInputStream(file)));
 
         var encrypt = Encrypt.builder()
+            .allowLegacyKeys(Property.ofValue(true)) // contact fixture is a 1024-bit legacy key
             .from(Property.ofValue(fileStorage.toString()))
             .key(Property.ofValue(contactPublic))
             .signPublicKey(Property.ofValue(helloPublic))
@@ -390,6 +392,7 @@ class DecryptSignatureVerificationTest {
         var fileStorage = storeFile(IOUtils.toByteArray(new FileInputStream(file)));
 
         var encrypt = Encrypt.builder()
+            .allowLegacyKeys(Property.ofValue(true)) // contact fixture is a 1024-bit legacy key
             .from(Property.ofValue(fileStorage.toString()))
             .key(Property.ofValue(contactPublic))
             .signPublicKey(Property.ofValue(helloPublic))
@@ -426,6 +429,7 @@ class DecryptSignatureVerificationTest {
         var fileStorage = storeFile(plaintext);
 
         var encrypt = Encrypt.builder()
+            .allowLegacyKeys(Property.ofValue(true)) // contact fixture is a 1024-bit legacy key
             .from(Property.ofValue(fileStorage.toString()))
             .key(Property.ofValue(contactPublic))
             .signPublicKey(Property.ofValue(helloPublic))

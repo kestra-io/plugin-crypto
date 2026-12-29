@@ -90,11 +90,48 @@ class EncryptKeySelectionTest {
     }
 
     @Test
-    void encryptsToKeySelfSignedWithSha1() throws Exception {
-        var primary = rsaKeyPair(new Date());
-        var keyRingGenerator = new PGPKeyRingGenerator(
+    void rejectsKeySelfSignedWithSha1ByDefault() throws Exception {
+        var keyRing = sha1SelfSignedKeyRing().generatePublicKeyRing();
+
+        var exception = assertThrows(PGPException.class, () -> encrypt(keyRing, "sha1@kestra.io"));
+        assertThat(exception.getMessage(), containsString("No usable encryption key"));
+        assertThat(exception.getMessage(), containsString("allowLegacyKeys"));
+    }
+
+    @Test
+    void encryptsToKeySelfSignedWithSha1WhenLegacyKeysAllowed() throws Exception {
+        var generator = sha1SelfSignedKeyRing();
+        var subkeyPair = rsaKeyPair(new Date());
+        generator.addSubKey(subkeyPair, null, null);
+
+        var encrypted = encrypt(generator.generatePublicKeyRing(), "sha1@kestra.io", true);
+
+        assertThat(recipientKeyId(encrypted), is(subkeyPair.getKeyID()));
+    }
+
+    @Test
+    void rejects1024BitRsaKeyByDefault() throws Exception {
+        var keyRing = keyRingGenerator(rsaKeyPair(new Date(), 1024), "weak@kestra.io", null).generatePublicKeyRing();
+
+        var exception = assertThrows(PGPException.class, () -> encrypt(keyRing, "weak@kestra.io"));
+        assertThat(exception.getMessage(), containsString("No usable encryption key"));
+        assertThat(exception.getMessage(), containsString("allowLegacyKeys"));
+    }
+
+    @Test
+    void encryptsTo1024BitRsaKeyWhenLegacyKeysAllowed() throws Exception {
+        var primary = rsaKeyPair(new Date(), 1024);
+        var keyRing = keyRingGenerator(primary, "weak@kestra.io", null).generatePublicKeyRing();
+
+        var encrypted = encrypt(keyRing, "weak@kestra.io", true);
+
+        assertThat(recipientKeyId(encrypted), is(primary.getKeyID()));
+    }
+
+    private static PGPKeyRingGenerator sha1SelfSignedKeyRing() throws Exception {
+        return new PGPKeyRingGenerator(
             PGPSignature.POSITIVE_CERTIFICATION,
-            primary,
+            rsaKeyPair(new Date()),
             "sha1@kestra.io",
             new JcaPGPDigestCalculatorProviderBuilder().build().get(HashAlgorithmTags.SHA1),
             null,
@@ -102,12 +139,6 @@ class EncryptKeySelectionTest {
             new JcaPGPContentSignerBuilder(PublicKeyAlgorithmTags.RSA_GENERAL, HashAlgorithmTags.SHA1),
             null
         );
-        var subkeyPair = rsaKeyPair(new Date());
-        keyRingGenerator.addSubKey(subkeyPair, null, null);
-
-        var encrypted = encrypt(keyRingGenerator.generatePublicKeyRing(), "sha1@kestra.io");
-
-        assertThat(recipientKeyId(encrypted), is(subkeyPair.getKeyID()));
     }
 
     @Test
@@ -232,8 +263,12 @@ class EncryptKeySelectionTest {
     }
 
     private static PGPKeyPair rsaKeyPair(Date created) throws Exception {
+        return rsaKeyPair(created, 2048);
+    }
+
+    private static PGPKeyPair rsaKeyPair(Date created, int bits) throws Exception {
         var generator = KeyPairGenerator.getInstance("RSA");
-        generator.initialize(2048);
+        generator.initialize(bits);
         return new JcaPGPKeyPair(PublicKeyAlgorithmTags.RSA_GENERAL, generator.generateKeyPair(), created);
     }
 
@@ -274,10 +309,15 @@ class EncryptKeySelectionTest {
     }
 
     private URI encrypt(PGPPublicKeyRing keyRing, String recipient) throws Exception {
+        return encrypt(keyRing, recipient, false);
+    }
+
+    private URI encrypt(PGPPublicKeyRing keyRing, String recipient, boolean allowLegacyKeys) throws Exception {
         return Encrypt.builder()
             .from(Property.ofValue(put(CONTENT).toString()))
             .key(Property.ofValue(armor(keyRing)))
             .recipients(Property.ofValue(Collections.singletonList(recipient)))
+            .allowLegacyKeys(Property.ofValue(allowLegacyKeys))
             .build()
             .run(runContextFactory.of())
             .getUri();
