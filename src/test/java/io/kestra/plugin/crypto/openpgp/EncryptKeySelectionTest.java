@@ -328,3 +328,33 @@ class EncryptKeySelectionTest {
         }
     }
 }
+
+    @Test
+    void rejects1024BitRsaKeyByDefault() throws Exception {
+        var keyRing = keyRingGenerator(rsaKeyPairOfStrength(1024), "weak-rsa@kestra.io", null).generatePublicKeyRing();
+
+        var exception = assertThrows(PGPException.class, () -> encrypt(keyRing, "weak-rsa@kestra.io"));
+        assertThat(exception.getMessage(), containsString("No usable encryption key"));
+    }
+
+    @Test
+    void accepts1024BitRsaKeyWithLegacyFlag() throws Exception {
+        var keyRing = keyRingGenerator(rsaKeyPairOfStrength(1024), "weak-rsa@kestra.io", null).generatePublicKeyRing();
+
+        var encrypted = Encrypt.builder()
+            .from(Property.ofValue(put(CONTENT).toString()))
+            .key(Property.ofValue(armor(keyRing)))
+            .recipients(Property.ofValue(Collections.singletonList("weak-rsa@kestra.io")))
+            .allowLegacyKeys(Property.ofValue(true))
+            .build()
+            .run(runContextFactory.of())
+            .getUri();
+
+        assertThat(recipientKeyId(encrypted), is(keyRing.getPublicKey().getKeyID()));
+    }
+
+    private static PGPKeyPair rsaKeyPairOfStrength(int strength) throws Exception {
+        var generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(strength);
+        return new JcaPGPKeyPair(PublicKeyAlgorithmTags.RSA_GENERAL, generator.generateKeyPair(), new Date());
+    }
