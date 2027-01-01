@@ -96,7 +96,15 @@ import lombok.experimental.SuperBuilder;
     }
 )
 public class Encrypt extends AbstractPgp implements RunnableTask<Encrypt.Output> {
-    private static final OpenPGPPolicy KEY_POLICY = new OpenPGPDefaultPolicy()
+    private static final OpenPGPPolicy MODERN_KEY_POLICY = new OpenPGPDefaultPolicy()
+        .acceptPublicKeyAlgorithmWithMinimalStrength(PublicKeyAlgorithmTags.RSA_GENERAL, 2048)
+        .acceptPublicKeyAlgorithmWithMinimalStrength(PublicKeyAlgorithmTags.ELGAMAL_ENCRYPT, 2048)
+        .acceptPublicKeyAlgorithmWithMinimalStrength(PublicKeyAlgorithmTags.DSA, 2048)
+        .acceptCertificationSignatureHashAlgorithm(HashAlgorithmTags.SHA256)
+        .acceptCertificationSignatureHashAlgorithm(HashAlgorithmTags.SHA384)
+        .acceptCertificationSignatureHashAlgorithm(HashAlgorithmTags.SHA512);
+
+    private static final OpenPGPPolicy LEGACY_KEY_POLICY = new OpenPGPDefaultPolicy()
         .acceptPublicKeyAlgorithmWithMinimalStrength(PublicKeyAlgorithmTags.RSA_GENERAL, 1024)
         .acceptPublicKeyAlgorithmWithMinimalStrength(PublicKeyAlgorithmTags.ELGAMAL_ENCRYPT, 1024)
         .acceptPublicKeyAlgorithmWithMinimalStrength(PublicKeyAlgorithmTags.DSA, 1024)
@@ -160,6 +168,17 @@ public class Encrypt extends AbstractPgp implements RunnableTask<Encrypt.Output>
     @PluginProperty(group = "advanced")
     private Property<String> signUser;
 
+    @Schema(
+        title = "Allow legacy (weak) recipient keys",
+        description = """
+            When `true`, restores the previous policy that accepted RSA, ElGamal and DSA keys
+            down to 1024 bits and SHA-1 certification signatures. Defaults to `false`, which
+            rejects keys below 2048 bits and SHA-1 signatures.
+            """
+    )
+    @PluginProperty(group = "advanced")
+    private Property<Boolean> allowLegacyKeys;
+
     @Override
     public Encrypt.Output run(RunContext runContext) throws Exception {
         var logger = runContext.logger();
@@ -176,7 +195,11 @@ public class Encrypt extends AbstractPgp implements RunnableTask<Encrypt.Output>
             pubKeyRings = new PGPPublicKeyRingCollection(pubKeyIn, new JcaKeyFingerprintCalculator());
         }
 
-        var encryptionKey = encryptionKey(pubKeyRings.getKeyRings().next());
+        var keyPolicy = runContext.render(this.allowLegacyKeys).as(Boolean.class).orElse(false)
+            ? LEGACY_KEY_POLICY
+            : MODERN_KEY_POLICY;
+
+        var encryptionKey = encryptionKey(pubKeyRings.getKeyRings().next(), keyPolicy);
 
         PGPSignatureGenerator signatureGenerator = null;
         if (this.signPrivateKey != null) {
@@ -285,10 +308,10 @@ public class Encrypt extends AbstractPgp implements RunnableTask<Encrypt.Output>
         return matches.getFirst();
     }
 
-    private static PGPPublicKey encryptionKey(PGPPublicKeyRing keyRing) throws PGPException {
+    private static PGPPublicKey encryptionKey(PGPPublicKeyRing keyRing, OpenPGPPolicy keyPolicy) throws PGPException {
         var now = new Date();
-        var encryptionKeys = new OpenPGPCertificate(keyRing, new JcaOpenPGPImplementation(), KEY_POLICY).getValidKeys(now).stream()
-            .filter(key -> key.getPGPPublicKey().isEncryptionKey() && KEY_POLICY.isAcceptableEncryptionKey(key.getPGPPublicKey()) && allowsEncryption(key, now))
+        var encryptionKeys = new OpenPGPCertificate(keyRing, new JcaOpenPGPImplementation(), keyPolicy).getValidKeys(now).stream()
+            .filter(key -> key.getPGPPublicKey().isEncryptionKey() && keyPolicy.isAcceptableEncryptionKey(key.getPGPPublicKey()) && allowsEncryption(key, now))
             .toList();
 
         return encryptionKeys.stream()
